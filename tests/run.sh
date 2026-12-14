@@ -245,6 +245,19 @@ case "$a|$b" in *"${E}[31m 31%"*'|'*"${E}[32m 31%"*) ok "31% used: red on a 1M w
 b=$(json $W "" | sed 's/"context_window_size":1000000/"context_window_size":200000/; s/"used_percentage":31/"used_percentage":80/' | HOME=$W/h $SH $S 2>&1 | sed -n 2p)
 case "$b" in *"${E}[32m"*"${E}[33m"*"${E}[31m"*"${E}[31m 80%"*) ok "80% of a 200k window: green, yellow and red cells, red percentage" ;; *) bad "context colours at 80%" "$(printf '%s' "$b" | plain)" ;; esac
 
+# Since Claude Code 2.1.336 the percentage is of the auto-compact window (400k
+# on "auto"), which it does not send: worked out from the tokens, kept per session
+cw() {   # cw <home> <session> <percentage> <tokens>: line 2
+  json $W "" | sed "s/\"session_id\":\"k\"/\"session_id\":\"$2\"/; s/\"used_percentage\":31,\"total_input_tokens\":310000/\"used_percentage\":$3,\"total_input_tokens\":$4/" | HOME=$1 $SH $S 2>&1 | sed -n 2p
+}
+rm -rf $W/hw; mkdir -p $W/hw
+b=$(cw $W/hw s1 74 297000); G=$(printf '%s' "$b" | grep -c "${E}\[32m◼◼◼◼◼◼◼◼◼◼◼◼${E}\[33m◼◼◼◼◼${E}\[31m◼◼◼◼◼◼◼◼${E}")
+case "$(printf '%s' "$b" | plain)" in *' 74% 297k/400k') [ "$G" = 1 ] && ok "74% and 297k on auto: /400k, green to 150k, yellow to 200k, red beyond" || bad "74% on auto: colours" "$(printf '%s' "$b" | od -c | head -3)" ;; *) bad "74% on auto" "$(printf '%s' "$b" | plain)" ;; esac
+a=$(cw $W/hw s1 5 20000 | plain); b=$(cw $W/hw s2 5 20000 | plain)
+case "$a|$b" in *' 20k/400k|'*' 20k/1M') ok "5%: the session's window kept (/400k), a new session's the whole one (/1M)" ;; *) bad "window below 10%" "$a / $b" ;; esac
+a=$(cw $W/hw s3 60 300000 | plain); b=$(cw $W/hw s4 10.4 41600 | plain); c=$(cw $W/hw s5 31 310000 | plain)
+case "$a|$b|$c" in *' 300k/500k|'*' 42k/400k|'*' 310k/1M') ok "/autocompact 500k, 400k at 10%, auto-compact off: /500k, /400k, /1M" ;; *) bad "other windows" "$a / $b / $c" ;; esac
+
 echo "  [model names, old IDs too]"
 rm -rf $W/mn; mkdir -p $W/mn
 for m in claude-3-5-sonnet-20241022 claude-3-opus-20240229 claude-haiku-4-5-20251001 claude-opus-5-5; do

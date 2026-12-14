@@ -165,12 +165,49 @@ short_model=$(printf '%s\n' "$model" | sed 's/Claude //' | sed 's/ *(.*)//')
 used=$(printf '%s\n' "$input" | jq -r '.context_window.used_percentage // empty')
 ctx_size=$(printf '%s\n' "$input" | jq -r '.context_window.context_window_size // empty | numbers | floor' 2>/dev/null)
 case "$ctx_size" in ''|*[!0-9]*) ctx_size=0 ;; esac
-# Where the bar turns yellow and red, in % of the window. A window above 200k
-# (1M): at 150k and 200k tokens, where a session starts to get expensive, since
-# every request sends the whole context again (15% and 20% of 1M). A 200k
-# window, where those marks would colour it from the start: at 50% and 75%.
-if [ "$ctx_size" -gt 200000 ]; then
-  zone_yel=$(( 15000000 / ctx_size )); zone_red=$(( 20000000 / ctx_size ))
+# The last request's input (fresh + cache read + cache write): the count
+# used_percentage comes from, so the two always agree. The last reply's output
+# joins the context only with the next request.
+ctx_tokens=$(printf '%s\n' "$input" | jq -r '.context_window.total_input_tokens // empty | numbers | floor' 2>/dev/null)
+case "$ctx_tokens" in ''|*[!0-9]*) ctx_tokens=0 ;; esac
+# The window the percentage is of. Since Claude Code 2.1.336 it is the
+# auto-compact window (400k on "auto" with a 1M model, or what /autocompact
+# set), which Claude Code does not send; before, and with auto-compact off,
+# the whole window. It is worked out from the tokens and the percentage: of the
+# sizes the percentage, rounded to a whole number or not, allows, the roundest
+# (a multiple of 100k, else 50k, else 10k). Below 10% the rounding could make
+# it wrong, so the last one worked out for the session is kept for then (in
+# ~/.claude/statusline-state/window/), and a new session's is the whole window.
+ctx_win=$ctx_size
+win_dir="$HOME/.claude/statusline-state/window"
+win_key=$(printf '%s\n' "$input" | jq -r '.session_id // empty' | sed 's#[^A-Za-z0-9._-]#_#g')
+if [ -n "$used" ] && [ "$ctx_tokens" -gt 0 ]; then
+  w=$(awk -v t="$ctx_tokens" -v p="$used" -v max="$ctx_size" 'BEGIN {
+    p += 0; if (p < 10) exit
+    lo = t * 100 / (p + 0.5); hi = t * 100 / (p - 0.5)
+    for (i = 1; i <= 3; i++) {
+      step = (i == 1) ? 100000 : (i == 2) ? 50000 : 10000
+      x = int(lo / step) * step; if (x < lo) x += step
+      if (x <= hi) { if (max > 0 && x > max) x = max; printf "%.0f\n", x; exit }
+    }
+    w = t * 100 / p; if (max > 0 && w > max) w = max; printf "%.0f\n", w }')
+  case "$w" in
+    ''|*[!0-9]*) [ -n "$win_key" ] && { IFS= read -r w < "$win_dir/$win_key"; } 2>/dev/null
+                 case "$w" in ''|*[!0-9]*|0) ;; *) ctx_win=$w ;; esac ;;
+    *) ctx_win=$w
+       if [ -n "$win_key" ] && mkdir -p "$win_dir" 2>/dev/null; then
+         printf '%s\n' "$w" > "$win_dir/$win_key.$$" 2>/dev/null && mv -f "$win_dir/$win_key.$$" "$win_dir/$win_key" 2>/dev/null
+         rm -f "$win_dir/$win_key.$$"
+       fi ;;
+  esac
+fi
+# Where the bar turns yellow and red, in % of that window. Above 200k (400k,
+# 1M): at 150k and 200k tokens, where a session starts to get expensive, since
+# every request sends the whole context again (15% and 20% of 1M, 37% and 50%
+# of 400k). A window of 200k or less, where those marks would colour it from
+# the start: at 50% and 75%.
+if [ "$ctx_win" -gt 200000 ]; then
+  zone_yel=$(( 15000000 / ctx_win )); zone_red=$(( 20000000 / ctx_win ))
 else
   zone_yel=50; zone_red=75
 fi
@@ -180,7 +217,7 @@ if [ -n "$used" ]; then
   if [ "$filled" -eq 0 ] && [ "$used_int" -gt 0 ]; then filled=1; fi
   if [ "$filled" -gt "$CTX_CELLS" ]; then filled=$CTX_CELLS; fi
   # Zoned fill: each cell is colored by its POSITION in the bar, not all one
-  # color (on a 1M window, zone_yel 15 and zone_red 20):
+  # color (on a 1M window zone_yel 15 and zone_red 20, on 400k 37 and 50):
   #   cells [0, green_end)       → green  (< zone_yel %)
   #   cells [green_end, yel_end) → yellow (zone_yel to zone_red %)
   #   cells [yel_end, …)         → red    (≥ zone_red %)
@@ -350,12 +387,7 @@ if [ -n "$cwd" ] && git_status=$(git -C "$cwd" status --porcelain=v2 --branch 2>
   fi
 fi
 
-# ── 4. Tokens in the context ──────────────────────────────
-# The last request's input (fresh + cache read + cache write): the count
-# used_percentage comes from, so the two always agree. The last reply's output
-# joins the context only with the next request.
-ctx_tokens=$(printf '%s\n' "$input" | jq -r '.context_window.total_input_tokens // empty | numbers | floor' 2>/dev/null)
-case "$ctx_tokens" in ''|*[!0-9]*) ctx_tokens=0 ;; esac
+# ── 4. Tokens in the context (read above, with the bar) ───
 # 63855 → "64k", 1000000 → "1M", 1500000 → "1.5M"
 tokens_short() {
   awk -v n="$1" 'BEGIN { if (n >= 999500) { s = sprintf("%.1f", n / 1000000); sub(/\.0$/, "", s); print s "M" } else if (n >= 1000) print int(n / 1000 + 0.5) "k"; else print n }'
@@ -1007,12 +1039,12 @@ if [ "$cols" -gt 0 ] && [ "$(width "$out")" -gt $(( cols - 2 )) ]; then
 fi
 [ -z "$out" ] && out="${CYAN}${short_model}${RESET}"
 
-# Line 2: context bar, then the tokens in the context now / the window's size
+# Line 2: context bar, then the tokens in the context now / the window the bar is of
 out="${out}${NL}${DIM}ctx${RESET} ${ctx_part}"
 # No reading yet (a new session, or just after /compact): no "0"
 if [ "$ctx_tokens" -gt 0 ]; then
   out="${out} ${WHITE}$(tokens_short "$ctx_tokens")${RESET}"
-  [ "$ctx_size" -gt 0 ] && out="${out}${DIM}/$(tokens_short "$ctx_size")${RESET}"
+  [ "$ctx_win" -gt 0 ] && out="${out}${DIM}/$(tokens_short "$ctx_win")${RESET}"
 fi
 
 # Line 3: 5h rate limit bar (if present)

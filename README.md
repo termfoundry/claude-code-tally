@@ -10,7 +10,7 @@ With several models and more git changes:
 
 ```
 Opus 5 high · auto · web-portal · ⎇ main ↑2 ↓1 · +86 −12 in 5f ●2 ✚3 ?2 · last turn 13m04s
-ctx ◼◼◼◼◼◼◼◼◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻◻  24% 238k/1M
+ctx ◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◼◻◻◻◻◻◻◻◻◻◻◻◻◻◻  60% 238k/400k
 5h  ◼◼◼◼◼◼ ◼◼◼◼◼◼ ◼◼◼◼◼◼ ◼◼◼◻◻◻ ◻◻◻◻◻◻  61% (70%)  -9%   →1:30
 7d  ◼◼◼◼ ◼◼◼◼ ◼◼◼◼ ◼◼◼◼ ◼◼◼◼ ◻◻◻◻ ◻◻◻◻  38% (71%)  -33%  →2d4h
 Opus 5 ↑511.6M ↓1.6M ⚡96% (5 misses) · Sonnet 5 ↑28.9M ↓247k ⚡96% · Fable 5 ↑16.1M ↓84k ⚡98% · +1 more ↑1M ↓58k · 🔧 1532 ✗35 · 185 turns · $42.37 · ⏱ 52h10m (14h37m active)
@@ -21,7 +21,7 @@ Opus 5 ↑511.6M ↓1.6M ⚡96% (5 misses) · Sonnet 5 ↑28.9M ↓247k ⚡96% �
 | Line | Parts |
 | --- | --- |
 | 1 | Model and effort · permission mode · repository or project folder · `⎇` branch, `↑`/`↓` ahead/behind · `+added −removed in N` files, `●` staged, `✚` unstaged, `?` untracked · how long the last turn took. Shortened to fit a narrow terminal |
-| `ctx` | Context window fill, then the tokens in the context / the window size |
+| `ctx` | Context fill, then the tokens in the context / the window it fills: the auto-compact window (400k on `auto`) or the whole one |
 | `5h`, `7d` | Plan limit used, `(pace)`, the difference from the pace, time until the reset (Pro and Max plans only) |
 | last | Per model for the whole session: `↑` in, `↓` out (`~` when part of it is an estimate), `⚡` cache share. Then `🔧` tool calls and `✗` errors, turns, cost, `⏱` session time and the time Claude actually worked. Shortened to fit a narrow terminal |
 | review *(optional)* | Scores per round while a review loop of your own runs |
@@ -30,7 +30,7 @@ Every part in detail, and where each number comes from: [How it works](docs/how-
 
 ## Colours and the pace
 
-- **`ctx`:** each filled cell is coloured by its position. On a 1M window: green up to 150k tokens (15%), yellow to 200k (20%), red above, which is where a session starts to get costly, since every request re-sends the whole context. On a 200k window: green up to 50%, yellow to 75%, red above. The percentage takes its zone's colour; `⚠` from 75%.
+- **`ctx`:** the fill is Claude Code's own percentage. Since Claude Code 2.1.336 that is of the auto-compact window: 400k on `auto` with a 1M model, or what `/autocompact` set, so the bar shows how close the next compaction is. Each filled cell is coloured by its position: on a window above 200k, green up to 150k tokens, yellow to 200k, red above, which is where a session starts to get costly, since every request re-sends the whole context. On a window of 200k or less: green up to 50%, yellow to 75%, red above. The percentage takes its zone's colour; `⚠` from 75%.
 - **`5h` / `7d`:** blue is what you used. Within the pace, grey filled cells run up to the pace. Over it, blue runs up to the pace and red shows the part beyond. The difference is green within the pace, red over it.
 
 The pace is how much of the limit you would have used by now if you spread it evenly over the window: after 3 of the 5 hours, 60%. Under it, you won't run out before the reset at this rate. The 7d pace only moves during active hours (default 10:00–22:00 local; `ACT_START_HHMM`, such as `0900`, and `ACT_LEN_H` at the top of the script), so nights don't make you look under pace.
